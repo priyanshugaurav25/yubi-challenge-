@@ -1,4 +1,4 @@
-This environment has no GitHub publishing tool or gh CLI, and neither folder is a Git repository. __pycache__/
+__pycache__/
 *.py[cod]
 *.egg-info/
 .venv/
