@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools==75.8.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yubi-challenge"
+version = "1.1.0"
+description = "Deterministic fixed-rate bond pricing reference engine"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+yubi-challenge-price = "yubi_challenge.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pyright]
+extraPaths = ["src"]
