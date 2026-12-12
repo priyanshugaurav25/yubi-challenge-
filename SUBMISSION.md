@@ -1,8 +1,8 @@
 **Submission Header:** Problem 1 — High-Precision Bond Pricing Engine  
 **Candidate Name:** [Priyanshu Kumar Gaurav]  
 **Institution & Roll Identifier:** [IIT DELHI | 2023CS10129]  
-**GitHub Repository Link:** [Repository URL]  
-**Target Commit Hash:** [Exact 7-to-40 character SHA]
+**GitHub Repository Link:** [https://github.com/priyanshugaurav25/yubi-challenge-]  
+**Target Commit Hash:** [50d3b4a369003ef8ea6c1a6a8ca050b474d30d87]
 
 ## 1. Problem Definition
 
