@@ -1,6 +1,6 @@
 **Submission Header:** Problem 1 — High-Precision Bond Pricing Engine  
-**Candidate Name:** [Full Name]  
-**Institution & Roll Identifier:** [College Name | Roll Number]  
+**Candidate Name:** [Priyanshu Kumar Gaurav]  
+**Institution & Roll Identifier:** [IIT DELHI | 2023CS10129]  
 **GitHub Repository Link:** [Repository URL]  
 **Target Commit Hash:** [Exact 7-to-40 character SHA]
 
