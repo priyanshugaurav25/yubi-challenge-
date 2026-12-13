@@ -5,11 +5,32 @@
   "compounding": "ANNUAL",
   "day_count": "ACT/365F",
   "nodes": [
-    {"tenor_years": "0.05", "zero_rate": "0.0580"},
-    {"tenor_years": "0.60", "zero_rate": "0.0600"},
-    {"tenor_years": "1.10", "zero_rate": "0.0620"},
-    {"tenor_years": "1.60", "zero_rate": "0.0640"},
-    {"tenor_years": "2.10", "zero_rate": "0.0660"},
-    {"tenor_years": "2.60", "zero_rate": "0.0680"}
-  ]
+    {
+      "tenor_years": "0.05",
+      "zero_rate": "0.0580"
+    },
+    {
+      "tenor_years": "0.60",
+      "zero_rate": "0.0600"
+    },
+    {
+      "tenor_years": "1.10",
+      "zero_rate": "0.0620"
+    },
+    {
+      "tenor_years": "1.60",
+      "zero_rate": "0.0640"
+    },
+    {
+      "tenor_years": "2.10",
+      "zero_rate": "0.0660"
+    },
+    {
+      "tenor_years": "2.60",
+      "zero_rate": "0.0680"
+    }
+  ],
+  "interpolation": "LINEAR_ZERO_RATE",
+  "source": "SYNTHETIC_SAMPLE",
+  "source_timestamp": "2026-12-10T17:00:00+05:30"
 }

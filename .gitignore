@@ -2,7 +2,10 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .venv/
-output.json
 build/
 dist/
+output.json
 batch_output.json
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

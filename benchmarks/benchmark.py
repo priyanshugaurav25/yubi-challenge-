@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import platform
 import statistics
@@ -19,42 +20,40 @@ from yubi_challenge.models import CurveNode, ZeroCurve
 from yubi_challenge.pricing import price_bond, price_bonds
 
 
-def percentile(values: list[float], p: float) -> float:
+def nearest_rank_percentile(values: list[float], percentile: float) -> float:
+    """Nearest-rank percentile, reported in the unit actually measured (batch ms)."""
     ordered = sorted(values)
-    index = max(0, min(len(ordered) - 1, int((p / 100) * len(ordered) + 0.999999) - 1))
-    return ordered[index]
+    rank = max(1, math.ceil((percentile / 100) * len(ordered)))
+    return ordered[rank - 1]
 
 
 def run_case(name: str, bonds, curve, repetitions: int) -> None:
+    price = price_bond if len(bonds) == 1 else price_bonds
     for _ in range(5):
-        if len(bonds) == 1:
-            price_bond(bonds[0], curve)
-        else:
-            price_bonds(bonds, curve)
+        price(bonds[0], curve) if len(bonds) == 1 else price(bonds, curve)
 
-    timings_ms: list[float] = []
+    batch_timings_ms: list[float] = []
     total_instruments = len(bonds) * repetitions
     start_all = time.perf_counter()
     for _ in range(repetitions):
         start = time.perf_counter()
-        if len(bonds) == 1:
-            price_bond(bonds[0], curve)
-        else:
-            price_bonds(bonds, curve)
-        timings_ms.append((time.perf_counter() - start) * 1000)
+        price(bonds[0], curve) if len(bonds) == 1 else price(bonds, curve)
+        batch_timings_ms.append((time.perf_counter() - start) * 1000)
     elapsed = time.perf_counter() - start_all
-    per_instrument = [batch_ms / len(bonds) for batch_ms in timings_ms]
 
+    mean_batch = statistics.mean(batch_timings_ms)
     print(f"case={name}")
     print(f"instruments_per_batch={len(bonds)}")
-    print(f"cashflows_per_instrument={sum(1 for _ in price_bond(bonds[0], curve).cash_flows)}")
+    print(f"cashflows_per_instrument={len(price_bond(bonds[0], curve).cash_flows)}")
     print(f"repetitions={repetitions}")
     print(f"total_instruments={total_instruments}")
     print(f"total_seconds={elapsed:.6f}")
     print(f"throughput_instruments_per_second={total_instruments / elapsed:.2f}")
-    print(f"mean_batch_latency_ms={statistics.mean(timings_ms):.4f}")
-    print(f"p50_per_instrument_latency_ms={statistics.median(per_instrument):.4f}")
-    print(f"p95_per_instrument_latency_ms={percentile(per_instrument, 95):.4f}")
+    print(f"mean_batch_latency_ms={mean_batch:.4f}")
+    print(f"p50_batch_latency_ms={nearest_rank_percentile(batch_timings_ms, 50):.4f}")
+    print(f"p95_batch_latency_ms={nearest_rank_percentile(batch_timings_ms, 95):.4f}")
+    print(f"mean_latency_normalized_per_instrument_ms={mean_batch / len(bonds):.6f}")
+    print()
 
 
 def main() -> None:
@@ -69,20 +68,22 @@ def main() -> None:
         issue_date=start_date,
         maturity_date=date(2056, 12, 10),
         settlement_date=start_date,
+        first_coupon_date=None,
+        penultimate_coupon_date=None,
+        principal_repayments=(),
         coupon_rate=Decimal("0.07"),
         day_count=DayCount.THIRTY_360,
+        business_day_convention=sample_bond.business_day_convention,
+        maturity_business_day_convention=sample_bond.maturity_business_day_convention,
     )
     long_nodes = tuple(
         CurveNode(Decimal(i) / Decimal(4), Decimal("0.0600") + Decimal(i) * Decimal("0.00005"))
         for i in range(1, 122)
     )
     long_curve = ZeroCurve(
-        "SYNTHETIC_30Y_ZERO",
-        "INR",
-        start_date,
-        long_nodes,
-        "ANNUAL",
-        DayCount.ACT_365F,
+        "SYNTHETIC_30Y_ZERO", "INR", start_date, long_nodes,
+        "ANNUAL", DayCount.ACT_365F,
+        source="SYNTHETIC_BENCHMARK",
     )
     long_batch = [replace(long_bond, instrument_id=f"BENCHMARK_30Y_{i:04d}") for i in range(100)]
 
@@ -92,7 +93,8 @@ def main() -> None:
     print(f"processor={platform.processor() or 'not reported'}")
     print(f"logical_cpus={os.cpu_count()}")
     print("warmup_batches=5")
-    print("note=local in-memory microbenchmarks; no file I/O in timed region")
+    print("note=local in-memory microbenchmarks; batch p50/p95 are batch latencies, not per-instrument distributions")
+    print()
     run_case("single_sample_instrument", [sample_bond], sample_curve, repetitions=2000)
     run_case("batch_100_sample_instruments", sample_batch, sample_curve, repetitions=100)
     run_case("batch_100_30y_instruments_synthetic_curve", long_batch, long_curve, repetitions=30)

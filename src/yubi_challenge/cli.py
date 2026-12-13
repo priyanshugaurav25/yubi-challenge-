@@ -10,7 +10,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from .elasticity import arc_price_elasticity
+from .elasticity import estimate_price_elasticity
 from .io import load_bond, load_bonds, load_curve
 from .pricing import price_bond, price_bonds
 
@@ -18,34 +18,43 @@ from .pricing import price_bond, price_bonds
 def _load_demand_csv(path: str | Path, expected_instrument_id: str) -> dict:
     with open(path, newline="", encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
-        required = {"instrument_id", "observation_date", "price_per_100", "quantity"}
+        required = {"instrument_id", "observation_date", "price_per_100"}
+        if reader.fieldnames and len(reader.fieldnames) != len(set(reader.fieldnames)):
+            raise ValueError("demand CSV must not contain duplicate column names")
         if not reader.fieldnames or not required.issubset(set(reader.fieldnames)):
             raise ValueError(f"demand CSV must contain columns: {', '.join(sorted(required))}")
+        quantity_column = "quantity_demanded" if "quantity_demanded" in reader.fieldnames else "quantity"
+        if quantity_column not in reader.fieldnames:
+            raise ValueError("demand CSV must contain quantity_demanded (preferred) or quantity")
         rows = list(reader)
-    if len(rows) != 2:
-        raise ValueError("demand CSV must contain exactly two comparable observations")
+    if any(None in row for row in rows):
+        raise ValueError("demand CSV contains more fields than its header")
+    if len(rows) < 2:
+        raise ValueError("demand CSV must contain at least two comparable observations")
     if any(row["instrument_id"] != expected_instrument_id for row in rows):
         raise ValueError("demand observations must match the priced instrument_id")
     try:
         dates = [date.fromisoformat(row["observation_date"]) for row in rows]
         prices = [Decimal(row["price_per_100"]) for row in rows]
-        quantities = [Decimal(row["quantity"]) for row in rows]
+        quantities = [Decimal(row[quantity_column]) for row in rows]
     except (TypeError, ValueError, InvalidOperation) as exc:
         raise ValueError(f"invalid demand observation: {exc}") from exc
-    if dates[1] <= dates[0]:
-        raise ValueError("demand observations must be ordered by increasing observation_date")
-    elasticity = arc_price_elasticity(prices[0], quantities[0], prices[1], quantities[1])
+    if any(not value.is_finite() for value in prices + quantities):
+        raise ValueError("demand prices and quantities must be finite")
+    if dates != sorted(dates) or len(dates) != len(set(dates)):
+        raise ValueError("demand observations must have unique, increasing observation_date values")
+    estimate = estimate_price_elasticity(list(zip(prices, quantities)))
     return {
-        "method": "MIDPOINT_ARC_ELASTICITY",
+        **estimate,
         "instrument_id": expected_instrument_id,
-        "observation_1_date": dates[0].isoformat(),
-        "observation_2_date": dates[1].isoformat(),
-        "price_1_per_100": str(prices[0]),
-        "quantity_1": str(quantities[0]),
-        "price_2_per_100": str(prices[1]),
-        "quantity_2": str(quantities[1]),
-        "elasticity": str(elasticity),
-        "interpretation_note": "Separate descriptive demand analysis; not applied as a multiplier to bond fair value.",
+        "observation_start": dates[0].isoformat(),
+        "observation_end": dates[-1].isoformat(),
+        "price_unit": "PER_100_FACE",
+        "quantity_field": quantity_column,
+        "interpretation_note": (
+            "Descriptive price-quantity association only; quantity must represent demand or a stated proxy. "
+            "This estimate is not causal and is not applied as a multiplier to bond fair value."
+        ),
     }
 
 
@@ -73,7 +82,7 @@ def main() -> None:
     mode.add_argument("--batch-json", help="JSON array of bond term sheets, priced against one curve snapshot")
     parser.add_argument("--curve", required=True, help="Normalized zero-curve JSON")
     parser.add_argument("--output", default="pricing_result.json", help="Output JSON path")
-    parser.add_argument("--demand-csv", help="Optional two-observation CSV; only valid with --bond")
+    parser.add_argument("--demand-csv", help="Optional comparable price/quantity observations CSV; only valid with --bond")
     args = parser.parse_args()
 
     try:

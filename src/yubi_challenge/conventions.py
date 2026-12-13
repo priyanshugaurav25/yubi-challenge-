@@ -1,22 +1,74 @@
 from __future__ import annotations
 
 import calendar
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from enum import Enum
+from typing import Iterable
 
 
 class DayCount(str, Enum):
-    """Supported day-count conventions. Labels are explicit to avoid ambiguity."""
+    """Day-count conventions supported by this reference implementation."""
 
-    THIRTY_360 = "30/360"                 # simple 30-day-month basis used in RBI G-Sec primer
-    THIRTY_360_BOND_BASIS = "30/360_BOND_BASIS"  # 30/360 Bond Basis
-    THIRTY_360_US = "30/360_US"           # 30U/360 / US (NASD-style)
-    THIRTY_E_360 = "30E/360"              # European 30/360
+    THIRTY_360 = "30/360"
+    THIRTY_360_BOND_BASIS = "30/360_BOND_BASIS"
+    THIRTY_360_US = "30/360_US"
+    THIRTY_E_360 = "30E/360"
     ACT_360 = "ACT/360"
     ACT_365F = "ACT/365F"
     ACT_ACT_ISDA = "ACT/ACT_ISDA"
     ACT_ACT_ICMA = "ACT/ACT_ICMA"
+
+
+class BusinessDayConvention(str, Enum):
+    """Payment-date adjustment rule; weekends and supplied holidays are non-business days."""
+
+    UNADJUSTED = "UNADJUSTED"
+    FOLLOWING = "FOLLOWING"
+    MODIFIED_FOLLOWING = "MODIFIED_FOLLOWING"
+    PRECEDING = "PRECEDING"
+    MODIFIED_PRECEDING = "MODIFIED_PRECEDING"
+
+
+def is_business_day(day: date, holidays: Iterable[date] = ()) -> bool:
+    holiday_set = holidays if isinstance(holidays, (set, frozenset)) else set(holidays)
+    return day.weekday() < 5 and day not in holiday_set
+
+
+def adjust_business_day(
+    day: date,
+    convention: BusinessDayConvention,
+    holidays: Iterable[date] = (),
+) -> date:
+    """Adjust a contractual date without changing its accrual-period boundary."""
+    holiday_set = holidays if isinstance(holidays, (set, frozenset)) else set(holidays)
+    def business(candidate: date) -> bool:
+        return candidate.weekday() < 5 and candidate not in holiday_set
+
+    if convention == BusinessDayConvention.UNADJUSTED or business(day):
+        return day
+
+    if convention in (BusinessDayConvention.FOLLOWING, BusinessDayConvention.MODIFIED_FOLLOWING):
+        adjusted = day
+        while not business(adjusted):
+            adjusted += timedelta(days=1)
+        if convention == BusinessDayConvention.MODIFIED_FOLLOWING and adjusted.month != day.month:
+            adjusted = day
+            while not business(adjusted):
+                adjusted -= timedelta(days=1)
+        return adjusted
+
+    if convention in (BusinessDayConvention.PRECEDING, BusinessDayConvention.MODIFIED_PRECEDING):
+        adjusted = day
+        while not business(adjusted):
+            adjusted -= timedelta(days=1)
+        if convention == BusinessDayConvention.MODIFIED_PRECEDING and adjusted.month != day.month:
+            adjusted = day
+            while not business(adjusted):
+                adjusted += timedelta(days=1)
+        return adjusted
+
+    raise ValueError(f"Unsupported business-day convention: {convention}")
 
 
 def _actual_days(start: date, end: date) -> int:
@@ -30,19 +82,20 @@ def _last_day_of_february(day: date) -> bool:
 def _days_30_360(start: date, end: date, convention: DayCount) -> int:
     d1, d2 = start.day, end.day
 
-    if convention in (DayCount.THIRTY_360, DayCount.THIRTY_E_360):
-        # The RBI primer describes Indian G-Sec 30/360 as a 30-day month / 360-day
-        # year calculation. This simple form caps both calendar-day fields at 30.
-        # 30E/360 uses the same day-field caps for the supported non-ISDA variant.
-        d1 = min(d1, 30)
-        d2 = min(d2, 30)
+    if convention == DayCount.THIRTY_360:
+        # Simple 30-day-month convention used by the RBI G-Sec primer's description.
+        d1, d2 = min(d1, 30), min(d2, 30)
+    elif convention == DayCount.THIRTY_E_360:
+        # European 30E/360: independently cap both day fields at 30.
+        d1, d2 = min(d1, 30), min(d2, 30)
     elif convention == DayCount.THIRTY_360_BOND_BASIS:
+        # 30/360 Bond Basis.
         if d1 == 31:
             d1 = 30
         if d2 == 31 and d1 == 30:
             d2 = 30
     elif convention == DayCount.THIRTY_360_US:
-        # US/NASD 30U/360 February and month-end rules.
+        # 30U/360 (NASD-style) February and month-end treatment.
         start_feb_eom = _last_day_of_february(start)
         end_feb_eom = _last_day_of_february(end)
         if start_feb_eom:
@@ -67,17 +120,19 @@ def year_fraction(
     frequency: int = 1,
     reference_start: date | None = None,
     reference_end: date | None = None,
+    reference_periods: tuple[tuple[date, date], ...] | None = None,
 ) -> Decimal:
     """Return the year fraction for [start, end] under an explicit convention.
 
-    ACT/ACT ICMA uses the supplied notional reference coupon period. The
-    interval must fit within that reference period; long stubs requiring
-    multiple quasi-coupon periods are rejected instead of approximated.
+    For ACT/ACT ICMA, reference_periods may contain one or more notional regular
+    coupon periods. This supports short and long stubs when the schedule supplies
+    a complete quasi-coupon grid.
     """
     if end < start:
         return -year_fraction(
             end, start, convention, frequency=frequency,
             reference_start=reference_start, reference_end=reference_end,
+            reference_periods=reference_periods,
         )
     if end == start:
         return Decimal(0)
@@ -87,7 +142,12 @@ def year_fraction(
         return Decimal(days) / Decimal(360)
     if convention == DayCount.ACT_365F:
         return Decimal(days) / Decimal(365)
-    if convention in (DayCount.THIRTY_360, DayCount.THIRTY_360_BOND_BASIS, DayCount.THIRTY_360_US, DayCount.THIRTY_E_360):
+    if convention in (
+        DayCount.THIRTY_360,
+        DayCount.THIRTY_360_BOND_BASIS,
+        DayCount.THIRTY_360_US,
+        DayCount.THIRTY_E_360,
+    ):
         return Decimal(_days_30_360(start, end, convention)) / Decimal(360)
     if convention == DayCount.ACT_ACT_ISDA:
         total = Decimal(0)
@@ -101,12 +161,26 @@ def year_fraction(
     if convention == DayCount.ACT_ACT_ICMA:
         if frequency not in (1, 2, 4, 12):
             raise ValueError("ACT/ACT_ICMA requires coupon frequency 1, 2, 4, or 12")
-        if reference_start is None or reference_end is None or reference_end <= reference_start:
-            raise ValueError("ACT/ACT_ICMA requires a valid reference coupon period")
-        if start < reference_start or end > reference_end:
-            raise ValueError("ACT/ACT_ICMA interval must fit within the supplied reference coupon period")
-        reference_days = (reference_end - reference_start).days
-        return Decimal(days) / (Decimal(reference_days) * Decimal(frequency))
+        refs = reference_periods
+        if refs is None and reference_start is not None and reference_end is not None:
+            refs = ((reference_start, reference_end),)
+        if not refs:
+            raise ValueError("ACT/ACT_ICMA requires reference coupon period(s)")
+        total = Decimal(0)
+        covered_days = 0
+        for ref_start, ref_end in refs:
+            if ref_end <= ref_start:
+                raise ValueError("ACT/ACT_ICMA reference periods must have positive length")
+            overlap_start = max(start, ref_start)
+            overlap_end = min(end, ref_end)
+            if overlap_end > overlap_start:
+                overlap_days = (overlap_end - overlap_start).days
+                reference_days = (ref_end - ref_start).days
+                total += Decimal(overlap_days) / (Decimal(reference_days) * Decimal(frequency))
+                covered_days += overlap_days
+        if covered_days != days:
+            raise ValueError("ACT/ACT_ICMA reference periods do not fully cover the accrual interval")
+        return total
 
     raise ValueError(f"Unsupported day-count convention: {convention}")
 

@@ -1,3 +1,5 @@
-instrument_id,observation_date,price_per_100,quantity
-1,2026-12-09,100.00,1000
+instrument_id,observation_date,price_per_100,quantity_demanded
+1,2026-12-07,99.50,1020
+1,2026-12-08,100.00,1000
+1,2026-12-09,100.50,985
 1,2026-12-10,101.00,980

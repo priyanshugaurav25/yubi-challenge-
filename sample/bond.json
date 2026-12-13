@@ -7,5 +7,9 @@
   "issue_date": "2024-01-01",
   "maturity_date": "2029-01-01",
   "settlement_date": "2026-12-10",
-  "day_count": "30/360"
+  "day_count": "30/360",
+  "business_day_convention": "FOLLOWING",
+  "maturity_business_day_convention": "PRECEDING",
+  "holiday_calendar_id": "INR_SAMPLE_WEEKENDS_ONLY",
+  "holidays": []
 }

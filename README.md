@@ -1,163 +1,196 @@
-# Yubi Assignment 1 — High-Precision Bond Pricing Engine
+# Yubi Assignment 1 - High-Precision Bond Pricing Engine
 
-A deterministic reference implementation for fixed-rate, bullet-redemption bonds. It accepts normalized bond terms and a dated market zero curve, generates contractual cash flows, discounts future payments, and reports accrued interest, clean price, and dirty price. It also calculates midpoint (arc) price elasticity from two comparable demand observations as a separate analysis. Sample instruments and market curves are synthetic teaching/evaluation data, not live market quotations.
+This repository contains my solution for **Problem 1: High-Precision Bond Pricing Engine**. The engine accepts a bond term sheet and a dated market zero curve, generates coupon and principal cash flows, discounts future cash flows, and returns accrued interest, clean price and dirty price. It also calculates price elasticity from supplied price/quantity observations as a separate analysis.
 
-## What is implemented
+The sample market data is synthetic. It is included to make the solution repeatable and is not presented as live market data or a market quotation.
 
-- Single-instrument and batch pricing against one immutable curve snapshot.
-- Input validation for identifiers, dates, currency, finite decimal values, coupon frequency, curve ordering and curve coverage.
-- Backward-anchored coupon schedules; regular periods and first stubs.
-- Day-count conventions:
-  - `30/360`: simple 30-day-month/360-day-year convention as described for Indian G-Secs in the RBI primer (both day fields capped at 30).
-  - `30/360_BOND_BASIS`: Bond Basis variant.
-  - `30/360_US`: US/NASD-style month-end and February treatment.
-  - `30E/360`: day-field treatment that currently uses the same both-fields-capped formula as `30/360`.
-  - `ACT/360`, `ACT/365F`, `ACT/ACT_ISDA`.
-  - `ACT/ACT_ICMA` for regular coupon periods and short first stubs using a notional reference period.
-- A supplied annual-compounded zero/spot curve with linear interpolation of zero rates by its declared year-fraction basis; extrapolation is rejected.
-- Coupon and par-principal cash flows, accrued interest, dirty price, clean price and per-100 quotations.
-- Midpoint/arc price elasticity from exactly two comparable, chronological price/quantity observations.
-- JSON CLI, CSV demand input, batch JSON, deterministic output and automated tests.
+## 1. Problem understanding
 
-## Explicit scope and assumptions
+The assignment asks for a deterministic, high-throughput bond-pricing engine that handles market data, complex term-sheet conventions, day-count fractions, cash-flow schedules and price elasticity of demand. The brief does not specify a market-data vendor, API schema, curve-construction method, interpolation rule or an equation connecting elasticity to fair value. I have made those implementation choices explicit instead of assuming that they are fixed requirements from the brief.
 
-The Yubi brief names market data, term-sheet conventions, day-count fractions, cash-flow schedules and price elasticity, but does not prescribe a vendor feed, input schema, curve construction method, interpolation rule, or the precise role of elasticity. This implementation therefore documents its choices:
+The current implementation supports fixed-rate bullet bonds and scheduled-amortizing bonds. It uses a supplied zero curve rather than building a curve from raw market trades. Unsupported instrument features are rejected or documented; they are not silently approximated.
 
-1. Core valuation supports fixed-rate bullet bonds with principal repaid at par. Floating-rate resets, amortizing principal, callable/puttable bonds, inflation-linked structures, ex-coupon periods, taxes, default/recovery, embedded options and non-par redemption are outside this version.
-2. The curve is a supplied zero-coupon spot curve in the bond's currency, with annual compounding. Rates are decimals (`0.06` = 6%). Zero rates are linearly interpolated by tenor. No extrapolation is permitted.
-3. Curve `as_of` must equal bond settlement date. Each batch is priced against one such snapshot. Settlement date is needed to determine accrued interest and which payments are still future.
-4. Coupon schedules are anchored backward from maturity. Short first stubs are supported. Long ACT/ACT_ICMA stubs requiring multiple quasi-coupon periods and explicit payment lags are not supported.
-5. `ACT/ACT_ICMA` uses a reference coupon period and supports regular periods plus a short first stub. Long or multi-quasi-period stubs are rejected.
-6. Payment dates remain on the contractual coupon dates. Business-day adjustment and holiday calendars are not applied.
-7. `30/360` is the simple 30-day-month description used by the RBI G-Sec primer. `30/360_BOND_BASIS` and `30/360_US` use their respective day adjustments. `30E/360` currently shares the both-day-fields-capped formula with `30/360`; labels are explicit in input.
-8. Elasticity is reported as a separate descriptive statistic. The challenge does not define how demand elasticity changes fair value, so it is not multiplied into the bond price.
-9. Decimal arithmetic is used for monetary values and rates. Intermediate calculations retain precision; rounding is applied to displayed result fields only.
+## 2. Repository structure
 
-For actual trades or regulated valuation, the security's offer document, market rules, approved curve source, calendars and applicable regulatory directions take precedence over these sample assumptions. In particular, RBI describes 30/360 for Indian G-Secs, whereas SEBI Regulation 14 specifies Actual/Actual for covered non-convertible securities; do not assume one India-wide convention. FIMMDA's March 2026 institutional guidance also describes cases using published SLV prices or a Par/Base Yield Curve plus matrix spreads. This sample zero-curve engine is not a full implementation of that prescribed workflow.
-
-## Project layout
+The repository follows the requested structure. The Python package is inside `src/yubi_challenge/`.
 
 ```text
 yubi-challenge-/
-├── .gitignore
-├── README.md
-├── SUBMISSION.md
-├── Dockerfile
-├── Makefile
-├── pyproject.toml
-├── src/yubi_challenge/
-│   ├── models.py        # validated domain objects
-│   ├── conventions.py  # day-count rules
-│   ├── schedule.py     # coupon schedule generation
-│   ├── curve.py        # zero-curve interpolation and discounting
-│   ├── pricing.py      # cash flows, accrued interest, clean/dirty price
-│   ├── elasticity.py   # price-demand elasticity
-│   ├── io.py           # strict JSON loading
-│   └── cli.py          # command-line interface
+├── benchmarks/
+│   ├── REFERENCE_BENCHMARK.txt
+│   └── benchmark.py
 ├── sample/
+│   ├── batch_bonds.json
 │   ├── bond.json
 │   ├── curve.json
-│   ├── demand.csv
-│   └── batch_bonds.json
+│   └── demand.csv
+├── src/
+│   └── yubi_challenge/
+│       ├── __init__.py
+│       ├── cli.py
+│       ├── conventions.py
+│       ├── curve.py
+│       ├── elasticity.py
+│       ├── io.py
+│       ├── models.py
+│       ├── pricing.py
+│       └── schedule.py
 ├── tests/
 │   └── test_engine.py
-└── benchmarks/
-    ├── benchmark.py
-    └── REFERENCE_BENCHMARK.txt
+├── .gitignore
+├── Dockerfile
+├── Makefile
+├── README.md
+├── SUBMISSION.md
+└── pyproject.toml
 ```
 
-## Run the sample end-to-end
+The package is imported as `yubi_challenge.*`. The Makefile sets `PYTHONPATH=src` for source-checkout commands, and the project configuration installs the same package as `yubi_challenge`, so the installed console command remains `yubi-challenge-price`.
 
-From the project root:
+## 3. Run the project
+
+Use Python 3.11, 3.12 or 3.13. The runtime has no third-party dependencies. The build backend is pinned in `pyproject.toml`.
+
+From the repository root:
 
 ```bash
 make run
 ```
 
-This reads `sample/bond.json`, `sample/curve.json`, and `sample/demand.csv`, writes `output.json`, and prints a short price summary. The single command is the main end-to-end run routine.
+This compiles the source and prices the sample bond end to end. The output is written to `output.json`.
 
-Run a batch against one market snapshot:
+Other commands:
 
 ```bash
 make run-batch
-```
-
-Run the automated suite (50 tests):
-
-```bash
 make test
-```
-
-Run the local single-name and 100-instrument microbenchmarks:
-
-```bash
 make benchmark
+make clean
 ```
 
-Install the CLI entry point:
+- `make run-batch` prices the instruments in `sample/batch_bonds.json` against the same curve snapshot.
+- `make test` runs the 50 discovered unittest methods in `tests/test_engine.py`. Additional edge cases are grouped as subtests so the repository keeps one test file and the requested test-method count.
+- `make benchmark` runs the in-memory benchmark and reports throughput and batch latency.
+- `make clean` removes generated results and Python build/cache files.
+
+For an installed command:
 
 ```bash
 python -m pip install -e .
-yubi-challenge-price --bond sample/bond.json --curve sample/curve.json --demand-csv sample/demand.csv --output output.json
+yubi-challenge-price --bond sample/bond.json --curve sample/curve.json \
+  --demand-csv sample/demand.csv --output output.json
 ```
 
-Docker (when a Docker Engine is running):
+For Docker, when Docker Engine is available:
 
 ```bash
 docker build -t yubi-challenge .
 docker run --rm -v "$PWD:/app" yubi-challenge
 ```
 
-The Docker image uses a fixed Python patch/minor image tag and no runtime third-party Python packages. In the latest development verification, the Docker CLI was present but its engine was not running, so container build/run was not verified.
+The Docker image uses `python:3.12.8-slim-bookworm`. The image definition is included, but a Docker build/run must be verified on a machine with Docker before claiming that container execution has been tested.
 
-## Input formats
+## 4. Input data formats
 
-### Bond JSON
+### 4.1 Bond term sheet
 
-See `sample/bond.json`. Monetary amounts and rates may be JSON strings or numbers; they are parsed through `Decimal`. Rates are decimal fractions: `0.0717` means 7.17%.
+`sample/bond.json` is the single-instrument example. Important fields are:
 
-Required fields: `instrument_id`, `currency`, `face_value`, `coupon_rate`, `coupon_frequency`, `issue_date`, `maturity_date`, `settlement_date`, `day_count`. Additional bond fields are rejected. The sample's `"1"` and `"12"` IDs are synthetic labels, not real-market identifiers.
+| Field | Meaning |
+|---|---|
+| `instrument_id` | Unique security identifier used by this application |
+| `currency` | Three-letter currency code |
+| `face_value` | Original principal amount |
+| `coupon_rate` | Annual coupon rate as a decimal, e.g. `0.0717` means 7.17% |
+| `coupon_frequency` | Coupon payments per year: 1, 2, 4 or 12 |
+| `issue_date` | Contractual issue date |
+| `maturity_date` | Contractual maturity date |
+| `settlement_date` | Date from which the remaining cash flows are valued |
+| `day_count` | Explicit coupon accrual convention |
 
-The maturity principal is always equal to face value. Payment dates use the contractual coupon dates without business-day adjustment.
+Optional term-sheet fields include business-day conventions, supplied holidays, holiday calendar ID, first/penultimate coupon dates, scheduled principal repayments and redemption price per 100 of principal. Dates use ISO `YYYY-MM-DD` format. Financial numbers are parsed as `Decimal` values.
 
-### Zero-curve JSON
+`sample/batch_bonds.json` is a non-empty JSON array of bond term sheets. Instrument IDs must be unique. All bonds in a batch must use the same curve currency and settlement/as-of date.
 
-See `sample/curve.json`. Required fields: `curve_id`, `currency`, `as_of`, and `nodes`. Each node has `tenor_years` and `zero_rate`. Tenors are measured from `as_of` using the curve's `day_count` (default `ACT/365F`). Only `ANNUAL` compounding is implemented. Curve `as_of` must equal the bond's settlement date.
+### 4.2 Market zero curve
 
-### Demand CSV
+`sample/curve.json` contains a normalized zero curve. Each node contains `tenor_years` and `zero_rate`. Rates are decimals, not percentage points: `0.06` means 6%.
 
-Required columns: `instrument_id,observation_date,price_per_100,quantity`. Exactly two chronologically ordered observations for the priced instrument are required. The result is a signed midpoint/arc elasticity and does not change bond price.
+The curve also identifies its currency, as-of date, compounding convention, compounding frequency where needed, curve day-count basis, interpolation method, source and optional source timestamp.
 
-### Batch JSON
+Supported compounding:
 
-See `sample/batch_bonds.json`: a non-empty JSON array of individual bond objects. IDs must be unique and every bond must share the curve's settlement/as-of date and currency.
+- `ANNUAL`: `DF(t) = 1 / (1 + z(t)) ** t`
+- `PERIODIC`: `DF(t) = (1 + z(t)/m) ** (-m*t)`
+- `CONTINUOUS`: `DF(t) = exp(-z(t)*t)`
 
-## Pricing identities
+Supported interpolation is `LINEAR_ZERO_RATE` or `LINEAR_DISCOUNT_FACTOR`. Extrapolation outside the supplied curve nodes is rejected. The curve time basis is separate from the bond coupon day-count convention. The curve as-of date must match the bond settlement date in this implementation.
 
-For future cash flows `CF_i`, annual-compounded zero rates `z(t_i)`, and curve-derived year tenors `t_i`:
+### 4.3 Demand observations
+
+`sample/demand.csv` contains price/quantity observations. Required columns are `instrument_id`, `observation_date`, `price_per_100` and either `quantity_demanded` or `quantity`. Observations must belong to the priced instrument and have unique, increasing dates.
+
+Two observations use midpoint/arc elasticity. Three or more use descriptive OLS on `ln(quantity) = intercept + beta * ln(price)` and require positive quantities. The result is descriptive, not causal, and is not applied as a multiplier to the bond's theoretical price. Quantity must represent demand or a clearly stated proxy; traded volume is not automatically demand.
+
+## 5. Pricing method
+
+The engine first generates contractual coupon periods. Coupon accrual boundaries are kept separate from payment dates adjusted by a business-day convention. Supplied holidays and weekends are treated as non-business days.
+
+For each coupon period, coupon interest is calculated on the opening outstanding principal:
 
 ```text
-DF_i = 1 / (1 + z(t_i)) ** t_i
-DirtyPrice = sum(CF_i * DF_i)
-AccruedInterest = FaceValue * CouponRate * accrued_year_fraction
+coupon = opening_principal * coupon_rate * coupon_year_fraction
+```
+
+For scheduled amortization, principal repayments reduce outstanding principal after the coupon for that period. The scheduled repayments must reconcile to face value. The final principal amount is multiplied by `redemption_price_per_100 / 100` to calculate the redemption cash flow.
+
+For each future cash flow `CF_i` and applicable curve discount factor `DF(t_i)`:
+
+```text
+DirtyPrice = sum(CF_i * DF(t_i))
 CleanPrice = DirtyPrice - AccruedInterest
 PricePer100 = Price / FaceValue * 100
 ```
 
-The cash-flow output retains each coupon period, contractual payment date, coupon, principal, year fraction, discount factor and present value. Top-level output includes face value, coupon/day-count metadata, curve metadata, accrued interest in currency amount and per 100 face value, and clean/dirty prices on the stated per-100 basis. Amounts and prices are formatted as decimal strings.
+Accrued interest is calculated from the bond's coupon convention and outstanding principal at settlement. The market curve's day-count basis is used independently to calculate curve tenors.
 
-## Important invariants
+## 6. Main source modules
 
-- Same terms, curve snapshot and conventions produce the same output.
-- Dirty price equals the sum of discounted future cash flows (up to displayed precision).
-- Clean price plus accrued interest equals dirty price.
-- Coupon accrual uses the bond day-count convention; curve tenor uses the curve day-count convention.
-- Higher zero rates reduce the value of positive future cash flows, all else equal.
-- Curve extrapolation, non-finite numbers, currency mismatch, curve/as-of mismatch, duplicate batch IDs and unsupported conventions fail explicitly.
-- Only future payment dates are discounted from settlement.
+| File | Responsibility |
+|---|---|
+| `src/yubi_challenge/models.py` | Immutable bond, repayment and zero-curve data structures with validation |
+| `src/yubi_challenge/conventions.py` | Day-count fractions and business-day adjustments |
+| `src/yubi_challenge/schedule.py` | Coupon periods, explicit stub anchors and ACT/ACT ICMA quasi-coupon reference periods |
+| `src/yubi_challenge/curve.py` | Curve time, compounding, interpolation and cached discount factors |
+| `src/yubi_challenge/pricing.py` | Coupon/principal cash flows, accrued interest, clean/dirty prices and batch pricing |
+| `src/yubi_challenge/elasticity.py` | Midpoint elasticity and descriptive log-log OLS |
+| `src/yubi_challenge/io.py` | Strict JSON parsing and construction of validated models |
+| `src/yubi_challenge/cli.py` | Single/batch command-line interface and atomic JSON output |
 
-## Performance and reproducibility
+## 7. Invariants and error handling
 
-`make benchmark` reports machine information, single-instrument latency/throughput and 100-instrument batch workloads. The current development run is preserved in `benchmarks/REFERENCE_BENCHMARK.txt`, with matching figures in `SUBMISSION.md`. Results are machine-dependent microbenchmarks, not guarantees. Re-run on the final frozen commit and evaluator machine.
+The implementation checks the following conditions:
 
-No runtime Python dependencies are required. The build backend is pinned in `pyproject.toml`. Python 3.11+ is required.
+1. Dirty price equals the sum of discounted future cash flows.
+2. Clean price plus accrued interest equals dirty price.
+3. Scheduled principal repayments reconcile exactly to face value.
+4. Coupon interest is based on opening outstanding principal.
+5. Coupon accrual uses the bond's day-count convention; curve tenor uses the curve's day-count convention.
+6. Business-day adjustment changes payment dates, not contractual accrual boundaries.
+7. Batch bonds use one compatible market snapshot and unique instrument IDs.
+8. The same terms, market snapshot and conventions produce the same result.
+9. Invalid dates, malformed JSON/CSV, non-finite values, currency/date mismatch, unsupported conventions and curve extrapolation fail explicitly.
+
+The test suite covers leap years, month ends, day-count variants, holidays, business-day adjustment, short/long stubs, amortization, redemption premiums, compounding, interpolation, independent numerical references, elasticity, malformed inputs and CLI behaviour.
+
+## 8. Scope and limitations
+
+This is a reference implementation for fixed-rate bullet and scheduled-amortizing bonds. It does not implement floating-rate resets, callable/puttable options, inflation linkage, default/recovery modelling, taxes, ex-coupon entitlement, payment lags, amortization on non-coupon dates, a live market-data vendor adapter or bootstrapping a curve from raw trades. Holidays are supplied in the input; there is no live calendar service. Curve extrapolation is rejected.
+
+The labels `30/360`, `30E/360` and other 30/360 variants can be ambiguous across market documentation. The exact mappings are documented in `src/yubi_challenge/conventions.py`. Instrument documentation and applicable market rules take precedence over assumptions based only on currency. Unsupported cases should be rejected or implemented as a separately validated extension, not priced silently using a nearby convention.
+
+## 9. Benchmarking
+
+`benchmarks/benchmark.py` measures in-memory single-instrument and batch pricing without file I/O. It uses synthetic instruments and records the Python version, operating system, CPU architecture, visible logical CPU count, warm-up count, throughput, mean batch latency and P50/P95 batch latency. Batch percentiles refer to batch-call latency; normalized mean latency per instrument is reported separately.
+
+The recorded results are in `benchmarks/REFERENCE_BENCHMARK.txt`. They are local microbenchmarks, not production guarantees. Re-run the benchmark on the frozen commit and evaluation hardware before making performance claims.

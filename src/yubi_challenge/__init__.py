@@ -1,3 +1,3 @@
-"""Deterministic fixed-rate bond pricing reference engine."""
+"""Yubi Assignment 1 bond pricing engine source package."""
 
-__version__ = "1.0.0"
+__version__ = "1.2.0"
